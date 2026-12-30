@@ -1,7 +1,6 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
 
-const APP_ROOT = path.resolve(__dirname, '..');
 const apiPort = process.argv[2] || '55555';
 
 let win = null;
@@ -12,6 +11,7 @@ function createWindow() {
     height: 600,
     minWidth: 360,
     minHeight: 520,
+    show: false,
     frame: false,
     resizable: true,
     transparent: false,
@@ -22,12 +22,16 @@ function createWindow() {
     }
   });
 
+  win.setMenuBarVisibility(false);
+  win.setTitle('KeyCounter 登录');
+
+  win.once('ready-to-show', () => {
+    if (win && !win.isDestroyed()) win.show();
+  });
+
   win.loadFile(path.join(__dirname, 'login.html'), {
     query: { port: apiPort }
   });
-
-  win.setMenuBarVisibility(false);
-  win.setTitle('KeyCounter 登录');
 
   win.on('closed', () => {
     win = null;

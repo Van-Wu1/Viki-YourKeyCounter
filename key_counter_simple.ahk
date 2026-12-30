@@ -55,7 +55,8 @@ global perKeyCache := Map()
 StartUp() {
     global
     SetWorkingDir A_ScriptDir
-    StartApi()
+    ; 登录场景：API 后台启动，不阻塞 Electron 登录窗弹出
+    StartApi(false)
     ; 统一走 Electron 登录窗口：
     ; - 有有效 session：Electron 自己显示“登录成功/欢迎”界面后退出
     ; - 无 session：用户输入账号密码，成功后退出
@@ -65,23 +66,26 @@ StartUp() {
     StartAfterLogin()
 }
 
-StartApi() {
-    global apiPid
+IsApiHealthy() {
+    return CloudHttp("GET", "/api/summary")["Status"] = 200
+}
+
+StartApi(waitForReady := true) {
+    global apiPid, apiPort
     apiScript := A_ScriptDir "\api\index.js"
+    if (IsApiHealthy())
+        return
     if (apiPid && apiPid != 0) {
         try ProcessClose(apiPid)
         apiPid := 0
-        Sleep(500)
+        Sleep(200)
     }
-    ; 启动前释放 apiPort，避免旧 API 进程未退出导致新进程加载不到 .env
-    try RunWait('powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort ' apiPort ' -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }"', , "Hide")
-    Sleep(200)
     try Run('node "' apiScript '"', A_ScriptDir, "Hide", &apiPid)
-    ; 用健康探针替代固定 2 秒等待：最多约 1 秒
-    Loop 10 {
+    if (!waitForReady)
+        return
+    Loop 20 {
         Sleep(100)
-        resp := CloudHttp("GET", "/api/summary")
-        if (resp["Status"] = 200)
+        if (IsApiHealthy())
             break
     }
 }
@@ -114,10 +118,10 @@ ShowLoginElectron() {
     isLoggedIn := 0
     loggedInEmail := ""
     loginDir := A_ScriptDir "\login"
-    electronExe := loginDir "\node_modules\electron\dist\electron.exe"
+    electronExe := ResolveElectronExe()
     exitCode := 1
-    if (FileExist(electronExe)) {
-        exitCode := RunWait('"' electronExe '" . ' apiPort, loginDir)
+    if (electronExe != "") {
+        exitCode := RunWait('"' electronExe '" "' loginDir '" ' apiPort, loginDir)
     } else {
         exitCode := RunWait('npx electron . ' apiPort, loginDir)
     }
@@ -131,7 +135,7 @@ ShowLoginElectron() {
 
 CloudHttp(method, path, body := "") {
     global apiPort
-    url := "http://localhost:" apiPort path
+    url := "http://127.0.0.1:" apiPort path
     http := ComObject("WinHttp.WinHttpRequest.5.1")
     http.Open(method, url, false)
     if (method = "POST" || method = "PUT")
@@ -632,15 +636,35 @@ OpenDashboardToPrefs() {
     OpenDashboardCore()
 }
 
+ResolveElectronExe() {
+    loginExe := A_ScriptDir "\login\node_modules\electron\dist\electron.exe"
+    if FileExist(loginExe)
+        return loginExe
+    widgetExe := A_ScriptDir "\widget\node_modules\electron\dist\electron.exe"
+    if FileExist(widgetExe)
+        return widgetExe
+    return ""
+}
+
 OpenDashboardCore() {
     global apiPid, dashboardPid, dashboardHash, apiPort
     SetWorkingDir(A_ScriptDir)
+    hashPart := dashboardHash ?? ""
+    ; 已打开则直接激活，避免重复冷启动 Electron
+    if WinExist("KeyCounter Dashboard") {
+        WinActivate("KeyCounter Dashboard")
+        if (hashPart != "") {
+            navFile := A_ScriptDir "\keycounter_dashboard_nav.txt"
+            try FileDelete(navFile)
+            try FileAppend(hashPart, navFile)
+        }
+        return
+    }
     ; 不要“打开面板就重启 API”。优先复用已启动的 API；
     ; 如果 API 不可用，再启动一次并快速等待可用。
     resp := CloudHttp("GET", "/api/summary")
     if (resp["Status"] != 200) {
         StartApi()
-        ; 等待 API 就绪（最多约 1 秒）
         Loop 10 {
             Sleep(100)
             resp2 := CloudHttp("GET", "/api/summary")
@@ -648,22 +672,21 @@ OpenDashboardCore() {
                 break
         }
     }
-    edgePath := A_ProgramFiles "\Microsoft\Edge\Application\msedge.exe"
-    edgeExists := FileExist(edgePath)
-    if (!edgeExists) {
-        edgePathX86 := "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-        if FileExist(edgePathX86) {
-            edgePath := edgePathX86
-            edgeExists := true
-        }
-    }
-    dashboardUrl := "http://localhost:" apiPort "/" (dashboardHash ?? "")
-    if (edgeExists) {
-        try Run('"' edgePath '" --app="' dashboardUrl '" --window-size=900,600', , , &dashboardPid)
-        SetTimer(BringDashboardToFront, 500)
+    dashboardDir := A_ScriptDir "\dashboard"
+    electronExe := ResolveElectronExe()
+    cmd := ""
+    if (electronExe != "") {
+        cmd := '"' electronExe '" "' dashboardDir '" ' apiPort
+        if (hashPart != "")
+            cmd .= ' "' hashPart '"'
+        try Run(cmd, dashboardDir, , &dashboardPid)
     } else {
-        Run(dashboardUrl)
+        cmd := 'npx --yes electron "' dashboardDir '" ' apiPort
+        if (hashPart != "")
+            cmd .= ' "' hashPart '"'
+        try Run(cmd, dashboardDir, , &dashboardPid)
     }
+    SetTimer(BringDashboardToFront, 200)
 }
 
 ; 退出登录：关闭悬浮框和面板，弹出登录窗口
@@ -679,6 +702,7 @@ DoLogoutAndRestart() {
         apiPid := 0
         Sleep(500)
     }
+    CloseDashboardProcess()
     CloseWidgetProcess()
     try WinClose("KeyCounter Dashboard")
     try WinClose("KeyCounter Widget")
@@ -688,8 +712,7 @@ DoLogoutAndRestart() {
     lang := StrLower(IniRead("gui.ini", "Preferences", "Language", "zh"))
     A_TrayMenu.Add((lang = "en") ? "Exit" : "退出", ExitAppLabel)
     ; 重新启动 API（登录窗口需要）
-    StartApi()
-    Sleep(1500)
+    StartApi(true)
     if (!ShowLoginElectron()) {
         ExitApp()
     }
@@ -830,10 +853,7 @@ Reset(*) {
         try ProcessClose(apiPid)
         apiPid := 0
     }
-    if (dashboardPid && dashboardPid != 0) {
-        try ProcessClose(dashboardPid)
-        dashboardPid := 0
-    }
+    CloseDashboardProcess()
     CloseWidgetProcess()
     try WinClose("KeyCounter Dashboard")
     try WinClose("KeyCounter Widget")
@@ -851,10 +871,7 @@ ExitAppLabel(*) {
         try ProcessClose(apiPid)
         apiPid := 0
     }
-    if (dashboardPid && dashboardPid != 0) {
-        try ProcessClose(dashboardPid)
-        dashboardPid := 0
-    }
+    CloseDashboardProcess()
     CloseWidgetProcess()
     ; 关闭所有相关窗口（Dashboard、Widget、登录）
     try WinClose("KeyCounter Dashboard")
@@ -871,5 +888,20 @@ CloseWidgetProcess() {
         if (pid > 0)
             try ProcessClose(pid)
         FileDelete(widgetPidFile)
+    }
+}
+
+CloseDashboardProcess() {
+    global dashboardPid
+    dashboardPidFile := A_ScriptDir "\keycounter_dashboard_pid.txt"
+    if FileExist(dashboardPidFile) {
+        pid := Integer(Trim(FileRead(dashboardPidFile)))
+        if (pid > 0)
+            try ProcessClose(pid)
+        FileDelete(dashboardPidFile)
+    }
+    if (dashboardPid && dashboardPid != 0) {
+        try ProcessClose(dashboardPid)
+        dashboardPid := 0
     }
 }

@@ -197,34 +197,37 @@
               <input type="number" id="prefReminderCooldown" min="1" max="60" value="1" />
               <span class="prefs-unit" data-i18n="prefs.cooldownUnit">分钟（各模块提醒后冷却）</span>
             </div>
-            <button type="button" class="prefs-save-btn" id="prefsSaveBtn" data-i18n="prefs.saveBtn">保存设置</button>
+            <div class="prefs-row prefs-row-action">
+              <span class="prefs-row-spacer" aria-hidden="true"></span>
+              <button type="button" class="prefs-save-btn" id="prefsSaveBtn" data-i18n="prefs.saveBtn">保存设置</button>
+            </div>
             <hr class="prefs-separator" />
-            <div class="prefs-row" id="cloudAccountInfo" style="display:none;">
+            <h4 class="prefs-section-title" id="cloudSectionTitle" data-i18n="prefs.cloudTitle" style="display:none;">账号与云同步</h4>
+            <div class="prefs-row prefs-row-cloud" id="cloudAccountInfo" style="display:none;">
               <label data-i18n="prefs.currentPlan">当前计划</label>
               <div class="prefs-cloud-account">
-                <div id="cloudPlanText"></div>
-                <div id="cloudPlanHint" class="prefs-cloud-hint"></div>
+                <div id="cloudPlanText" class="prefs-cloud-plan-text"></div>
+                <div id="cloudPlanHint" class="prefs-cloud-meta"></div>
               </div>
             </div>
-            <div class="prefs-row" id="cloudDevicesRow" style="display:none;">
+            <div class="prefs-row prefs-row-cloud" id="cloudDevicesRow" style="display:none;">
               <label data-i18n="prefs.deviceNaming">设备命名</label>
               <div class="prefs-cloud-devices">
                 <ul id="cloudDevicesList" class="prefs-cloud-device-list"></ul>
-
               </div>
             </div>
-            <div class="prefs-row" id="cloudSyncRow" style="display:none;">
+            <div class="prefs-row prefs-row-cloud" id="cloudSyncRow" style="display:none;">
               <label data-i18n="prefs.cloudSync">云同步</label>
               <div class="prefs-cloud-sync">
-                <button type="button" id="cloudUploadTodayBtn" data-i18n="prefs.oneClickSync">一键同步</button>
-                <span class="prefs-hint" id="cloudUploadTodayStatus"></span>
-                <div class="prefs-hint prefs-sync-time" id="cloudLastSyncTime"></div>
+                <button type="button" class="prefs-action-btn" id="cloudUploadTodayBtn" data-i18n="prefs.oneClickSync">一键同步</button>
+                <div class="prefs-cloud-meta" id="cloudUploadTodayStatus"></div>
+                <div class="prefs-cloud-meta" id="cloudLastSyncTime"></div>
               </div>
             </div>
-            <div class="prefs-row" id="cloudLogoutRow" style="display:none;">
-              <label>账号</label>
-              <div class="prefs-cloud-sync">
-                <button type="button" id="cloudLogoutBtn" data-i18n="prefs.logout">退出登录</button>
+            <div class="prefs-row prefs-row-cloud" id="cloudLogoutRow" style="display:none;">
+              <label data-i18n="prefs.account">账号</label>
+              <div class="prefs-cloud-actions">
+                <button type="button" class="prefs-action-btn prefs-action-btn-muted" id="cloudLogoutBtn" data-i18n="prefs.logout">退出登录</button>
               </div>
             </div>
               </div>

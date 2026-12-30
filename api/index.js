@@ -3,7 +3,6 @@ const path = require('path');
 // 加载根目录 .env，供 SUPABASE_* 等环境变量使用
 require('dotenv').config({ path: path.resolve(__dirname, '..', '.env') });
 const express = require('express');
-const { createClient } = require('@supabase/supabase-js');
 
 // Config：优先使用 __dirname 避免中文路径编码问题（KEYCOUNTER_ROOT 经 AHK 传递时可能损坏）
 const _dirRoot = path.resolve(__dirname, '..');
@@ -15,22 +14,28 @@ const GUI_INI = process.env.GUI_INI || path.join(ROOT_DIR, 'gui.ini');
 const UI_DIR = path.join(ROOT_DIR, 'ui');
 const PORT = process.env.PORT || 3000;
 
-// Supabase 配置（来自根目录 .env）
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY;
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
 let supabase = null;
 let supabaseAdmin = null;
-if (SUPABASE_URL && SUPABASE_ANON_KEY && SUPABASE_SERVICE_ROLE_KEY) {
+let _supabaseInitAttempted = false;
+
+function ensureSupabase() {
+  if (_supabaseInitAttempted) return !!(supabase && supabaseAdmin);
+  _supabaseInitAttempted = true;
+  const SUPABASE_URL = process.env.SUPABASE_URL;
+  const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY;
+  const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
+    console.warn('[cloud] SUPABASE_URL / SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY 未全部配置，本地 API 将仅提供本地数据接口。');
+    return false;
+  }
+  const { createClient } = require('@supabase/supabase-js');
   supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: { persistSession: false }
   });
   supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false }
   });
-} else {
-  console.warn('[cloud] SUPABASE_URL / SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY 未全部配置，本地 API 将仅提供本地数据接口。');
+  return true;
 }
 
 // 简单的“当前登录用户”状态（单用户桌面场景足够）
@@ -38,9 +43,12 @@ let currentUser = null; // { id, email }
 let currentDevice = null; // { id, deviceKey, displayName }
 let currentPlan = null; // { plan, deviceLimit, retentionDays }
 
-// 持久会话（记住我）
+// 持久会话（记住我，30 天内免密登录）
 const SESSION_FILE = path.join(ROOT_DIR, 'cloud_session.json');
-function loadSavedSession() {
+const SESSION_REMEMBER_DAYS = 30;
+const SESSION_REMEMBER_MS = SESSION_REMEMBER_DAYS * 24 * 60 * 60 * 1000;
+
+function readSessionFileRaw() {
   try {
     if (!fs.existsSync(SESSION_FILE)) return null;
     const raw = fs.readFileSync(SESSION_FILE, 'utf8');
@@ -49,13 +57,41 @@ function loadSavedSession() {
   } catch (_) {}
   return null;
 }
-function saveSession(session) {
+
+function isSessionExpired(obj) {
+  if (!obj || !obj.saved_at) return false;
+  const savedAt = Date.parse(obj.saved_at);
+  if (Number.isNaN(savedAt)) return true;
+  return Date.now() - savedAt > SESSION_REMEMBER_MS;
+}
+
+function loadSavedSession() {
+  const obj = readSessionFileRaw();
+  if (!obj) return null;
+  if (isSessionExpired(obj)) {
+    clearSession();
+    return null;
+  }
+  return obj;
+}
+
+function saveSession(session, options = {}) {
   if (!session) return;
+  const remember = options.remember !== false;
+  if (!remember) {
+    clearSession();
+    return;
+  }
+  const prev = readSessionFileRaw();
+  const savedAt = options.newLogin
+    ? new Date().toISOString()
+    : (prev && !isSessionExpired(prev) && prev.saved_at ? prev.saved_at : new Date().toISOString());
   const payload = {
     access_token: session.access_token,
     refresh_token: session.refresh_token,
     expires_at: session.expires_at,
-    token_type: session.token_type
+    token_type: session.token_type,
+    saved_at: savedAt
   };
   try { fs.writeFileSync(SESSION_FILE, JSON.stringify(payload, null, 2), 'utf8'); } catch (_) {}
 }
@@ -237,7 +273,7 @@ function mapPlanRow(planRow) {
 }
 
 async function refreshCurrentIdentityFromSession() {
-  if (!supabase || !supabaseAdmin) return false;
+  if (!ensureSupabase()) return false;
   const saved = loadSavedSession();
   if (!saved) return false;
   try {
@@ -377,7 +413,7 @@ function buildDashboardData() {
 // Routes
 // Cloud health（检查本地是否配置了 Supabase）
 app.get('/api/cloud/health', (req, res) => {
-  if (!supabase || !supabaseAdmin) {
+  if (!ensureSupabase()) {
     return res.json({ ok: false, reason: 'supabase_not_configured' });
   }
   res.json({ ok: true });
@@ -385,7 +421,7 @@ app.get('/api/cloud/health', (req, res) => {
 
 // Cloud bootstrap: 尝试用本地保存的 session 自动恢复登录态（记住我）
 app.post('/api/cloud/bootstrap', async (req, res) => {
-  if (!supabase || !supabaseAdmin) {
+  if (!ensureSupabase()) {
     return res.status(500).json({ error: 'cloud_not_configured' });
   }
   const ok = await refreshCurrentIdentityFromSession();
@@ -394,10 +430,10 @@ app.post('/api/cloud/bootstrap', async (req, res) => {
 
 // Cloud login：邮箱+密码，通过 Supabase Auth 登录，并确保 user_plans 存在
 app.post('/api/cloud/login', async (req, res) => {
-  if (!supabase || !supabaseAdmin) {
+  if (!ensureSupabase()) {
     return res.status(500).json({ error: 'cloud_not_configured' });
   }
-  const { email, password } = req.body || {};
+  const { email, password, remember } = req.body || {};
   if (!email || !password) {
     return res.status(400).json({ error: 'email_and_password_required' });
   }
@@ -406,7 +442,9 @@ app.post('/api/cloud/login', async (req, res) => {
     if (error || !data || !data.user) {
       return res.status(401).json({ error: 'invalid_credentials', details: error && error.message });
     }
-    if (data.session) saveSession(data.session);
+    if (data.session) {
+      saveSession(data.session, { remember: remember !== false, newLogin: true });
+    }
     const user = data.user;
     currentUser = { id: user.id, email: user.email, displayName: user.user_metadata?.display_name || user.email };
     currentDevice = null;
@@ -459,7 +497,7 @@ app.post('/api/cloud/login', async (req, res) => {
 
 // Cloud register：邮箱+密码+昵称，Supabase signUp（需邮箱验证）
 app.post('/api/cloud/register', async (req, res) => {
-  if (!supabase || !supabaseAdmin) {
+  if (!ensureSupabase()) {
     return res.status(500).json({ error: 'cloud_not_configured' });
   }
   const { email, password, displayName } = req.body || {};
@@ -493,7 +531,7 @@ app.post('/api/cloud/register', async (req, res) => {
 
 // Cloud forgot-password：发送重置邮件
 app.post('/api/cloud/forgot-password', async (req, res) => {
-  if (!supabase || !supabaseAdmin) {
+  if (!ensureSupabase()) {
     return res.status(500).json({ error: 'cloud_not_configured' });
   }
   const { email } = req.body || {};
@@ -539,7 +577,7 @@ app.post('/api/cloud/logout-and-restart', (req, res) => {
 
 // Cloud me：返回当前进程记住的用户信息与 plan
 app.get('/api/cloud/me', async (req, res) => {
-  if (!supabase || !supabaseAdmin) {
+  if (!ensureSupabase()) {
     return res.status(500).json({ error: 'cloud_not_configured' });
   }
   if (!currentUser) {
@@ -572,7 +610,7 @@ app.get('/api/cloud/me', async (req, res) => {
 
 // Cloud devices：列出当前用户的所有设备
 app.get('/api/cloud/devices', async (req, res) => {
-  if (!supabase || !supabaseAdmin) {
+  if (!ensureSupabase()) {
     return res.status(500).json({ error: 'cloud_not_configured' });
   }
   if (!currentUser) {
@@ -603,7 +641,7 @@ app.get('/api/cloud/devices', async (req, res) => {
 
 // Cloud devices rename：修改设备别名
 app.post('/api/cloud/devices/rename', async (req, res) => {
-  if (!supabase || !supabaseAdmin) {
+  if (!ensureSupabase()) {
     return res.status(500).json({ error: 'cloud_not_configured' });
   }
   if (!currentUser) {
@@ -649,7 +687,7 @@ app.post('/api/cloud/devices/rename', async (req, res) => {
 
 // Cloud data: 多设备视图（view=all 聚合所有设备，view=device 指定设备）
 app.get('/api/cloud/data', async (req, res) => {
-  if (!supabase || !supabaseAdmin) {
+  if (!ensureSupabase()) {
     return res.status(500).json({ error: 'cloud_not_configured' });
   }
   if (!currentUser) {
@@ -762,7 +800,7 @@ app.get('/api/cloud/data', async (req, res) => {
 
 // Cloud sync: 上传 data 文件夹内所有日期的数据到 daily_rollups
 app.post('/api/cloud/sync/uploadToday', async (req, res) => {
-  if (!supabase || !supabaseAdmin) {
+  if (!ensureSupabase()) {
     return res.status(500).json({ error: 'cloud_not_configured' });
   }
   if (!currentUser || !currentDevice) {
@@ -946,17 +984,14 @@ app.post('/api/prefs', (req, res) => {
   }
 });
 
-// Serve public folder (e.g. moneycome.jpg)
-if (fs.existsSync(path.join(ROOT_DIR, 'public'))) {
-  app.use('/public', express.static(path.join(ROOT_DIR, 'public')));
-}
-
-// Serve static UI if present
-if (fs.existsSync(UI_DIR)) {
-  app.use(express.static(UI_DIR));
-}
-
-app.listen(PORT, () => {
-  console.log(`KeyCounter API server running at http://localhost:${PORT}`);
+// Serve static UI / public after listen（登录启动不阻塞于静态资源挂载）
+app.listen(PORT, '127.0.0.1', () => {
+  console.log(`KeyCounter API server running at http://127.0.0.1:${PORT}`);
+  if (fs.existsSync(path.join(ROOT_DIR, 'public'))) {
+    app.use('/public', express.static(path.join(ROOT_DIR, 'public')));
+  }
+  if (fs.existsSync(UI_DIR)) {
+    app.use(express.static(UI_DIR));
+  }
 });
 

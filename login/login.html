@@ -4,10 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>KeyCounter 登录</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="vendor/tailwindcss.js"></script>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-    html, body { font-family: 'Inter', system-ui, sans-serif; margin: 0; padding: 0; }
+    html, body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; margin: 0; padding: 0; }
     html { font-size: clamp(14px, 1.8vw, 16px); }
     .icon { width: 20px; height: 20px; flex-shrink: 0; }
     .icon-sm { width: 18px; height: 18px; }
@@ -69,7 +68,7 @@
         </div>
         <div class="flex items-center gap-2 ml-1">
           <input type="checkbox" id="remember" checked class="rounded border-slate-300 text-[#22c55e] focus:ring-[#22c55e]" />
-          <label for="remember" class="text-sm text-slate-400 select-none">保持登录状态</label>
+          <label for="remember" class="text-sm text-slate-400 select-none">保持登录状态（30 天内免密）</label>
         </div>
         <div id="login-hint" class="text-sm text-red-500 min-h-[20px]"></div>
         <button type="submit" id="btn-login" class="w-full bg-[#334155] hover:bg-[#1e293b] text-white font-semibold py-3 rounded-xl shadow-lg shadow-slate-200 transition-all flex items-center justify-center gap-2 disabled:opacity-70">
@@ -209,25 +208,23 @@
     }
 
     async function tryAutoLogin() {
-      const hint = document.getElementById('login-hint');
-      try {
-        // 尝试用本地保存的 session 恢复登录
-        await fetch(API_BASE + '/api/cloud/bootstrap', { method: 'POST' });
-      } catch (_) {
-        return;
-      }
-      try {
-        const res = await fetch(API_BASE + '/api/cloud/me');
-        if (!res.ok) return;
-        const json = await res.json();
-        if (!json || !json.ok || !json.user) return;
-        const displayName = json.user.displayName || json.user.email || '';
-        if (displayName) {
-          document.getElementById('welcome-name').textContent = displayName;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        try {
+          const boot = await fetch(API_BASE + '/api/cloud/bootstrap', { method: 'POST' });
+          if (!boot.ok) throw new Error('bootstrap failed');
+          const res = await fetch(API_BASE + '/api/cloud/me');
+          if (!res.ok) throw new Error('me failed');
+          const json = await res.json();
+          if (!json || !json.ok || !json.user) return;
+          const displayName = json.user.displayName || json.user.email || '';
+          if (displayName) {
+            document.getElementById('welcome-name').textContent = displayName;
+          }
+          showView('view-welcome');
+          return;
+        } catch (_) {
+          await new Promise((r) => setTimeout(r, 200));
         }
-        showView('view-welcome');
-      } catch (_) {
-        // 忽略自动登录失败，停留在登录界面
       }
     }
 
@@ -259,6 +256,7 @@
       e.preventDefault();
       const email = document.getElementById('login-email').value.trim();
       const password = document.getElementById('login-password').value;
+      const remember = document.getElementById('remember').checked;
       const hint = document.getElementById('login-hint');
       hint.textContent = '';
       setLoading('btn-login','login-btn-loader','login-btn-text', true);
@@ -266,7 +264,7 @@
         const res = await fetch(API_BASE + '/api/cloud/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password, deviceName: 'This Device' })
+          body: JSON.stringify({ email, password, deviceName: 'This Device', remember })
         });
         const json = await res.json();
         if (res.ok && json.ok) {

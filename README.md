@@ -139,8 +139,10 @@ Viki-YourKeyCounter/
 │   ├── widget.html
 │   └── ...
 ├── api/                     # 本地 API 服务
+├── dashboard/               # Dashboard 窗口（Electron，复用 login 的 electron）
 ├── ui/                      # Dashboard 页面
-├── data/                    # 每日统计（自动生成）
+├── version.json             # 版本信息
+├── data/                    # 每日统计（自动生成，目录保留 .gitkeep）
 ├── count.ini                # 累计数据（自动生成）
 ├── gui.ini                  # 悬浮框配置（自动生成）
 ├── health_status.ini        # 健康提醒状态（自动生成）
@@ -153,7 +155,7 @@ Viki-YourKeyCounter/
 - 项目内置了一个**本地 API + Supabase** 的云同步能力，支持：
   - 账号登录（Auth）
   - 多设备识别与命名
-  - 手动上传“当日统计 + PerKey”到云端（写入 `daily_rollups` 表）
+  - 手动上传本机 data 目录中所有日期的统计和各键计数到云端（写入 `daily_rollups` 表）
 - 如果你只是**本地使用 / 不想接云**：
   - 可以在自己的分支中关闭登录门禁逻辑（不启动云相关接口），仅保留本地统计逻辑。
 - 如果你想自建云同步：
@@ -162,7 +164,8 @@ Viki-YourKeyCounter/
     - `SUPABASE_URL`
     - `SUPABASE_ANON_KEY`
     - `SUPABASE_SERVICE_ROLE_KEY`
-  - 本地 API 会自动加载 `.env` 并启用云端相关接口。
+  - 请勿分享填好的 .env、登录会话、设备标识和个人统计文件。服务角色密钥只应保存在自己信任的设备上。
+  - 本地 API 仅监听本机 127.0.0.1，会自动加载 `.env` 并启用云端相关接口。
 
 ### 打包
 

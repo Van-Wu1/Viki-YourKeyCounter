@@ -36,6 +36,7 @@
         waterSub: '喝水提醒（蓝点）', waterEnabled: '启用喝水提醒',
         waterMinutes: '提醒间隔', waterUnit: '分钟', cooldown: '冷却时间', cooldownUnit: '分钟（各模块提醒后冷却）',
         saveBtn: '保存设置', currentPlan: '当前计划', deviceNaming: '设备命名', cloudSync: '云同步',
+        cloudTitle: '账号与云同步', account: '账号',
         oneClickSync: '一键同步', logout: '退出登录', rename: '重命名', donation: '！😋打赏作者更有力气😋！'
       },
       chart: { noData: '暂无数据', leftClick: '左键', rightClick: '右键', wheelUp: '滚轮↑', wheelDown: '滚轮↓', keyboard: '键盘', mouse: '鼠标' },
@@ -59,6 +60,7 @@
         waterSub: 'Water reminder (blue dot)', waterEnabled: 'Enable water reminder',
         waterMinutes: 'Reminder interval', waterUnit: 'minutes', cooldown: 'Cooldown', cooldownUnit: 'minutes (after each reminder)',
         saveBtn: 'Save Settings', currentPlan: 'Current plan', deviceNaming: 'Device naming', cloudSync: 'Cloud sync',
+        cloudTitle: 'Account & Cloud', account: 'Account',
         oneClickSync: 'One-click sync', logout: 'Log out', rename: 'Rename', donation: '!😋 Tip the author 😋!' },
       chart: { noData: 'No data', leftClick: 'Left click', rightClick: 'Right click', wheelUp: 'Wheel up', wheelDown: 'Wheel down', keyboard: 'Keyboard', mouse: 'Mouse' },
       toast: { saved: 'Saved' }
@@ -922,6 +924,7 @@
     const devicesList = document.getElementById('cloudDevicesList');
     const syncRow = document.getElementById('cloudSyncRow');
     const logoutRow = document.getElementById('cloudLogoutRow');
+    const cloudSectionTitle = document.getElementById('cloudSectionTitle');
     const sidebarUser = document.getElementById('sidebarUserInfo');
     if (!accountRow || !planTextEl || !planHintEl || !devicesRow || !devicesList) return;
 
@@ -930,12 +933,14 @@
       devicesRow.style.display = 'none';
       if (syncRow) syncRow.style.display = 'none';
       if (logoutRow) logoutRow.style.display = 'none';
+      if (cloudSectionTitle) cloudSectionTitle.style.display = 'none';
       if (sidebarUser) sidebarUser.textContent = '';
       return;
     }
 
-    accountRow.style.display = 'flex';
-    if (logoutRow) logoutRow.style.display = 'flex';
+    if (cloudSectionTitle) cloudSectionTitle.style.display = '';
+    accountRow.style.display = '';
+    if (logoutRow) logoutRow.style.display = '';
 
     const plan = cloudState.plan || { plan: 'free', deviceLimit: 1, retentionDays: 90 };
     const planLabel = plan.plan === 'pro' ? 'Pro 计划' : 'Free 计划';
@@ -948,12 +953,13 @@
       planHintEl.textContent = 'Pro：最多 5 台设备，当前不限制数据保留天数。';
     }
 
-    devicesRow.style.display = 'flex';
-    if (syncRow) syncRow.style.display = 'flex';
+    devicesRow.style.display = '';
+    if (syncRow) syncRow.style.display = '';
     devicesList.innerHTML = '';
     const devs = (cloudState.devices || []).filter((d) => d.isCurrentDevice);
     if (!devs.length) {
       const li = document.createElement('li');
+      li.className = 'prefs-cloud-meta';
       li.textContent = '暂无本机设备记录。';
       devicesList.appendChild(li);
     } else {
@@ -966,7 +972,8 @@
         nameInput.className = 'prefs-cloud-device-name';
         const saveBtn = document.createElement('button');
         saveBtn.type = 'button';
-        saveBtn.textContent = '重命名';
+        saveBtn.className = 'prefs-action-btn';
+        saveBtn.textContent = t('prefs.rename');
         saveBtn.onclick = async () => {
           const newName = nameInput.value.trim();
           if (!newName) {
@@ -991,7 +998,7 @@
             alert('重命名失败：' + (e.message || '请重试'));
           } finally {
             saveBtn.disabled = false;
-            saveBtn.textContent = '重命名';
+            saveBtn.textContent = t('prefs.rename');
           }
         };
         li.appendChild(nameInput);
@@ -1185,6 +1192,10 @@
   }
 
   document.getElementById('prefsSaveBtn').onclick = savePrefs;
+
+  if (new URLSearchParams(window.location.search).get('electron') === '1') {
+    document.documentElement.classList.add('electron-shell');
+  }
 
   function maybeOpenPrefs() {
     if (window.location.hash === '#preferences') {

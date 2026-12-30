@@ -3,10 +3,9 @@
 # ===========================================
 
 # ----- 运行时数据（用户本地统计，不应提交） -----
-count.ini
-gui.ini
-health_status.ini
-data/*.ini
+*.ini
+/data/*
+!data/.gitkeep
 
 # ----- Node.js / API -----
 api/node_modules/
@@ -16,6 +15,7 @@ yarn-error.log*
 pnpm-debug.log*
 .pnpm-store/
 bun.lockb
+package-lock.json.bak
 
 # ----- Node.js / Electron (login) -----
 login/node_modules/
@@ -29,17 +29,21 @@ widget/*.dmg
 widget/*.AppImage
 widget/*.msi
 widget/*.zip
+
+# ----- Electron (dashboard，复用 login 的 electron 二进制，一般无需 node_modules) -----
+dashboard/node_modules/
+
+# ----- Electron 通用 -----
 .electron/
 
-# ----- AHK 脚本 -----
+# ----- AHK 脚本备份 -----
 *.ahk~
 *.ahk.bak
 
+# ----- 进程通信 / PID 临时文件 -----
+keycounter_*.txt
+
 # ----- 日志与临时文件 -----
-keycounter_widget_cmd.txt
-keycounter_health_cmd.txt
-keycounter_widget_pid.txt
-keycounter_center_widget.txt
 *.log
 *.tmp
 *.temp
@@ -48,6 +52,8 @@ keycounter_center_widget.txt
 *~
 debug-*.log
 .cache/
+*_fix_*.js
+*_fix*.js
 
 # ----- 操作系统 -----
 .DS_Store
@@ -66,12 +72,8 @@ agent-transcripts/
 
 # ----- 环境与密钥（敏感，绝不提交） -----
 .env
-.env.example
-.env.local
-.env.*.local
-.env.development
-.env.production
-.env.test
+.env.*
+!.env.sample
 *.pem
 *.key
 credentials.json
@@ -79,8 +81,4 @@ secrets/
 config.local.*
 
 # ----- 云同步本地状态（不应提交） -----
-cloud_session.json
-device_id.ini
-
-# ----- 可选：若打赏二维码为个人收款码，可取消下行注释 -----
-# public/moneycome.jpg
+cloud_session*.json
