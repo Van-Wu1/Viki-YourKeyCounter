@@ -2,6 +2,6 @@
   "product": "Viki",
   "brand": "Viki",
   "version": "0.9.1",
-  "channel": "local",
-  "builtAt": "2026-12-30"
+  "channel": "stable",
+  "publishedAt": "2026-12-30"
 }
