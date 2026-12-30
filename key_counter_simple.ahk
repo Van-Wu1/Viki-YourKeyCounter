@@ -4,13 +4,15 @@ Persistent
 SetWorkingDir A_ScriptDir
 
 ; 版本标识
-scriptVersion := "0.9.0-beta.1"
+scriptVersion := "0.9.1"
 try A_TrayMenu.Tip := "KeyCounter " scriptVersion
 
 ;-------------------------
 ; 配置
 ;-------------------------
-global StatsBoundaryHour := 4
+#Include counter.ahk
+#Include keyboard.ahk
+global counter := 0
 global apiPort := 55555
 global isLoggedIn := 0
 global loggedInEmail := ""
@@ -18,36 +20,17 @@ global loggedInEmail := ""
 ;-------------------------
 ; 全局变量
 ;-------------------------
-global totalKeyboard := 0
-global totalMouseLeft := 0
-global totalMouseRight := 0
-global totalWheelUp := 0
-global totalWheelDown := 0
-
-global todayKeyboard := 0
-global todayMouseLeft := 0
-global todayMouseRight := 0
-global todayWheelUp := 0
-global todayWheelDown := 0
-
 global isGuiShown := 0
 
-global currentDayId := ""
 global dashboardPid := 0
 global apiPid := 0
-global needSaveState := 0
 global lastSittingReminderTime := 0
 global lastTenosynovitisReminderTime := 0
 global lastWaterReminderTime := 0
 global continuousSessionStart := 0
 
-global lastMouseEvent := ""
-global keyName := ""
 global lastTrayLang := ""
-global newDayId := ""
 global dashboardHash := ""
-; PerKey 内存缓存，批量写入以减少 I/O
-global perKeyCache := Map()
 
 ;-------------------------
 ; 启动与登录流程
@@ -153,13 +136,13 @@ CloudHttp(method, path, body := "") {
 
 StartAfterLogin() {
     global
-    EnsureDataDir()
-    CalcDayIdStartup()
-    LoadState()
+    counter := VikiCounter(A_ScriptDir)
+    counter.active := true
+    FlushSave()
+    BackupCounter()
+    SetTimer(BackupCounter, 3600000)
     ResetHealthStatusOnStartup()
     InitGui()
-    SaveState()
-    SaveDaySnapshot()
 
     ; 托盘菜单与定时器
     SetTimer(CheckWidgetCommand, 500)
@@ -208,6 +191,9 @@ BuildTrayMenu() {
     }
 }
 
+A_MaxHotkeysPerInterval := 1000
+RegisterKeyboard()
+OnExit(SaveOnExit)
 StartUp()
 
 ;-------------------------
@@ -267,192 +253,44 @@ CheckHealthCommand() {
 ;-------------------------
 ; 鼠标事件（仅登录后启用）
 ;-------------------------
-#HotIf isLoggedIn
-~LButton:: {
-    global lastMouseEvent := "MouseLeft"
-    HandleEvent()
-}
-~RButton:: {
-    global lastMouseEvent := "MouseRight"
-    HandleEvent()
-}
-~WheelUp:: {
-    global lastMouseEvent := "WheelUp"
-    HandleEvent()
-}
-~WheelDown:: {
-    global lastMouseEvent := "WheelDown"
-    HandleEvent()
-}
-
-;-------------------------
-; 键盘事件
-;-------------------------
-~*a:: HandleKeyEvent()
-~*b:: HandleKeyEvent()
-~*c:: HandleKeyEvent()
-~*d:: HandleKeyEvent()
-~*e:: HandleKeyEvent()
-~*f:: HandleKeyEvent()
-~*g:: HandleKeyEvent()
-~*h:: HandleKeyEvent()
-~*i:: HandleKeyEvent()
-~*j:: HandleKeyEvent()
-~*k:: HandleKeyEvent()
-~*l:: HandleKeyEvent()
-~*m:: HandleKeyEvent()
-~*n:: HandleKeyEvent()
-~*o:: HandleKeyEvent()
-~*p:: HandleKeyEvent()
-~*q:: HandleKeyEvent()
-~*r:: HandleKeyEvent()
-~*s:: HandleKeyEvent()
-~*t:: HandleKeyEvent()
-~*u:: HandleKeyEvent()
-~*v:: HandleKeyEvent()
-~*w:: HandleKeyEvent()
-~*x:: HandleKeyEvent()
-~*y:: HandleKeyEvent()
-~*z:: HandleKeyEvent()
-~*0:: HandleKeyEvent()
-~*1:: HandleKeyEvent()
-~*2:: HandleKeyEvent()
-~*3:: HandleKeyEvent()
-~*4:: HandleKeyEvent()
-~*5:: HandleKeyEvent()
-~*6:: HandleKeyEvent()
-~*7:: HandleKeyEvent()
-~*8:: HandleKeyEvent()
-~*9:: HandleKeyEvent()
-~*Space:: HandleKeyEvent()
-~*Enter:: HandleKeyEvent()
-~*Backspace:: HandleKeyEvent()
-~*Tab:: HandleKeyEvent()
-~*Delete:: HandleKeyEvent()
-~*Insert:: HandleKeyEvent()
-~*Home:: HandleKeyEvent()
-~*End:: HandleKeyEvent()
-~*PgUp:: HandleKeyEvent()
-~*PgDn:: HandleKeyEvent()
-~*Up:: HandleKeyEvent()
-~*Down:: HandleKeyEvent()
-~*Left:: HandleKeyEvent()
-~*Right:: HandleKeyEvent()
-~*,:: HandleKeyEvent()
-~*.:: HandleKeyEvent()
-
-~*LShift:: HandleKeyEvent()
-~*RShift:: HandleKeyEvent()
-~*LCtrl:: HandleKeyEvent()
-~*RCtrl:: HandleKeyEvent()
-~*LAlt:: HandleKeyEvent()
-~*RAlt:: HandleKeyEvent()
-~*CapsLock:: HandleKeyEvent()
-~*Esc:: HandleKeyEvent()
-~*F1:: HandleKeyEvent()
-~*F2:: HandleKeyEvent()
-~*F3:: HandleKeyEvent()
-~*F4:: HandleKeyEvent()
-~*F5:: HandleKeyEvent()
-~*F6:: HandleKeyEvent()
-~*F7:: HandleKeyEvent()
-~*F8:: HandleKeyEvent()
-~*F9:: HandleKeyEvent()
-~*F10:: HandleKeyEvent()
-~*F11:: HandleKeyEvent()
-~*F12:: HandleKeyEvent()
+#HotIf IsObject(counter) && counter.active
+~*LButton::counter.Record("MouseLeft")
+~*RButton::counter.Record("MouseRight")
+~*WheelUp::counter.Record("WheelUp")
+~*WheelDown::counter.Record("WheelDown")
 #HotIf
 
-;-------------------------
-; 事件统一处理
-;-------------------------
-HandleKeyEvent() {
-    global lastMouseEvent := "", keyName
-    NormalizeKeyName()
-    HandleEvent()
-}
-
-NormalizeKeyName() {
-    global keyName
-    keyName := StrReplace(StrReplace(StrReplace(A_ThisHotkey, "~", ""), "*", ""), "$", "")
-    if (keyName = "LShift" || keyName = "RShift")
-        keyName := "Shift"
-    else if (keyName = "LCtrl" || keyName = "RCtrl")
-        keyName := "Ctrl"
-    else if (keyName = "LAlt" || keyName = "RAlt")
-        keyName := "Alt"
-    if (StrLen(keyName) = 1) {
-        if (keyName = ",")
-            keyName := "Comma"
-        else if (keyName = ".")
-            keyName := "Period"
-        else
-            keyName := StrUpper(keyName)
-    }
-}
-
-HandleEvent() {
-    global
-    CalcDayIdRuntime()
-    if (newDayId != currentDayId) {
-        FlushPerKey()
-        SaveDaySnapshot()
-        currentDayId := newDayId
-        todayKeyboard := 0
-        todayMouseLeft := 0
-        todayMouseRight := 0
-        todayWheelUp := 0
-        todayWheelDown := 0
-    }
-    if (lastMouseEvent = "") {
-        totalKeyboard += 1
-        todayKeyboard += 1
-        if (keyName != "") {
-            ; 内存缓存，批量写入由 FlushPerKey 处理
-            cur := perKeyCache.Has(keyName) ? perKeyCache[keyName] : 0
-            perKeyCache[keyName] := cur + 1
-        }
-    } else {
-        switch lastMouseEvent {
-            case "MouseLeft":
-                totalMouseLeft += 1
-                todayMouseLeft += 1
-            case "MouseRight":
-                totalMouseRight += 1
-                todayMouseRight += 1
-            case "WheelUp":
-                totalWheelUp += 1
-                todayWheelUp += 1
-            case "WheelDown":
-                totalWheelDown += 1
-                todayWheelDown += 1
-        }
-    }
-    needSaveState := 1
-}
-
 FlushSave() {
-    global
-    if (needSaveState = 0 && perKeyCache.Count = 0)
+    global counter
+    static notified := false
+    if !IsObject(counter) || !counter.active
         return
-    needSaveState := 0
-    SaveState()
-    FlushPerKey()
-    SaveDaySnapshot()
+    if counter.Flush()
+        notified := false
+    else if !notified {
+        notified := true
+        TrayTip("统计保存失败，将自动重试。请检查磁盘和目录权限。", "Viki")
+    }
 }
 
-; 将 PerKey 内存缓存批量写入 data/YYYYMMDD.ini，减少每次按键的 I/O
-FlushPerKey() {
-    global
-    if (perKeyCache.Count = 0 || currentDayId = "")
-        return
-    filePath := "data\" currentDayId ".ini"
-    for keyName, delta in perKeyCache {
-        cur := Integer(IniRead(filePath, "PerKey", keyName, "0"))
-        IniWrite(String(cur + delta), filePath, "PerKey", keyName)
+BackupCounter() {
+    global counter
+    if IsObject(counter) && !counter.Backup()
+        TrayTip("统计备份未完成，请检查 backups 文件夹。", "Viki")
+}
+
+SaveOnExit(*) {
+    global counter
+    if IsObject(counter) && counter.active {
+        counter.active := false
+        if !counter.Flush() {
+            counter.active := true
+            TrayTip("保存未完成，请检查磁盘后重试退出。", "Viki")
+            return 1
+        }
+        BackupCounter()
     }
-    perKeyCache := Map()
-    IniWrite(FormatTime(, "yyyyMMddHHmmss"), filePath, "Meta", "UpdatedAt")
+    return 0
 }
 
 ;-------------------------
@@ -519,9 +357,9 @@ CheckTenosynovitisReminder() {
         IniWrite("0", "health_status.ini", "Status", "Tenosynovitis")
         return
     }
-    todayMouse := todayMouseLeft + todayMouseRight + todayWheelUp + todayWheelDown
+    todayMouse := counter.today["MouseLeft"] + counter.today["MouseRight"] + counter.today["WheelUp"] + counter.today["WheelDown"]
     exceeded := 0
-    if (kbThreshold > 0 && todayKeyboard >= kbThreshold)
+    if (kbThreshold > 0 && counter.today["Keyboard"] >= kbThreshold)
         exceeded := 1
     if (mouseThreshold > 0 && todayMouse >= mouseThreshold)
         exceeded := 1
@@ -692,11 +530,13 @@ OpenDashboardCore() {
 ; 退出登录：关闭悬浮框和面板，弹出登录窗口
 DoLogoutAndRestart() {
     global
+    if SaveOnExit()
+        return
+    SetTimer(BackupCounter, 0)
     SetTimer(CheckWidgetCommand, 0)
     SetTimer(CheckHealthCommand, 0)
     SetTimer(FlushSave, 0)
     SetTimer(CheckHealthReminders, 0)
-    FlushSave()
     if (apiPid && apiPid != 0) {
         try ProcessClose(apiPid)
         apiPid := 0
@@ -741,94 +581,6 @@ BringDashboardToFront() {
 }
 
 ;-------------------------
-; 存储
-;-------------------------
-EnsureDataDir() {
-    DirCreate("data")
-}
-
-LoadState() {
-    global
-    if !FileExist("count.ini")
-        return
-    savedDayId := IniRead("count.ini", "Meta", "DayId", currentDayId)
-    totalKeyboard := Integer(IniRead("count.ini", "Total", "Keyboard", "0"))
-    totalMouseLeft := Integer(IniRead("count.ini", "Total", "MouseLeft", "0"))
-    totalMouseRight := Integer(IniRead("count.ini", "Total", "MouseRight", "0"))
-    totalWheelUp := Integer(IniRead("count.ini", "Total", "WheelUp", "0"))
-    totalWheelDown := Integer(IniRead("count.ini", "Total", "WheelDown", "0"))
-    if (savedDayId = currentDayId) {
-        todayKeyboard := Integer(IniRead("count.ini", "Today", "Keyboard", "0"))
-        todayMouseLeft := Integer(IniRead("count.ini", "Today", "MouseLeft", "0"))
-        todayMouseRight := Integer(IniRead("count.ini", "Today", "MouseRight", "0"))
-        todayWheelUp := Integer(IniRead("count.ini", "Today", "WheelUp", "0"))
-        todayWheelDown := Integer(IniRead("count.ini", "Today", "WheelDown", "0"))
-    } else {
-        todayKeyboard := 0
-        todayMouseLeft := 0
-        todayMouseRight := 0
-        todayWheelUp := 0
-        todayWheelDown := 0
-    }
-}
-
-SaveState() {
-    global
-    IniWrite(currentDayId, "count.ini", "Meta", "DayId")
-    IniWrite(String(totalKeyboard), "count.ini", "Total", "Keyboard")
-    IniWrite(String(totalMouseLeft), "count.ini", "Total", "MouseLeft")
-    IniWrite(String(totalMouseRight), "count.ini", "Total", "MouseRight")
-    IniWrite(String(totalWheelUp), "count.ini", "Total", "WheelUp")
-    IniWrite(String(totalWheelDown), "count.ini", "Total", "WheelDown")
-    IniWrite(String(todayKeyboard), "count.ini", "Today", "Keyboard")
-    IniWrite(String(todayMouseLeft), "count.ini", "Today", "MouseLeft")
-    IniWrite(String(todayMouseRight), "count.ini", "Today", "MouseRight")
-    IniWrite(String(todayWheelUp), "count.ini", "Today", "WheelUp")
-    IniWrite(String(todayWheelDown), "count.ini", "Today", "WheelDown")
-}
-
-SaveDaySnapshot() {
-    global
-    if (currentDayId = "")
-        return
-    filePath := "data\" currentDayId ".ini"
-    IniWrite(currentDayId, filePath, "Meta", "DayId")
-    IniWrite(FormatTime(, "yyyyMMddHHmmss"), filePath, "Meta", "UpdatedAt")
-    IniWrite(String(todayKeyboard), filePath, "Day", "Keyboard")
-    IniWrite(String(todayMouseLeft), filePath, "Day", "MouseLeft")
-    IniWrite(String(todayMouseRight), filePath, "Day", "MouseRight")
-    IniWrite(String(todayWheelUp), filePath, "Day", "WheelUp")
-    IniWrite(String(todayWheelDown), filePath, "Day", "WheelDown")
-}
-
-;-------------------------
-; 日界线计算
-;-------------------------
-CalcDayIdStartup() {
-    global currentDayId
-    now := A_Now
-    hour := Integer(FormatTime(now, "HH"))
-    if (hour >= StatsBoundaryHour) {
-        currentDayId := FormatTime(now, "yyyyMMdd")
-        return
-    }
-    shifted := DateAdd(now, -1, "days")
-    currentDayId := FormatTime(shifted, "yyyyMMdd")
-}
-
-CalcDayIdRuntime() {
-    global newDayId
-    now := A_Now
-    hour := Integer(FormatTime(now, "HH"))
-    if (hour >= StatsBoundaryHour) {
-        newDayId := FormatTime(now, "yyyyMMdd")
-        return
-    }
-    shifted := DateAdd(now, -1, "days")
-    newDayId := FormatTime(shifted, "yyyyMMdd")
-}
-
-;-------------------------
 ; 托盘菜单动作
 ;-------------------------
 Preferences(*) {
@@ -844,11 +596,13 @@ OpenSource(*) {
 
 Reset(*) {
     global
+    if SaveOnExit()
+        return
+    SetTimer(BackupCounter, 0)
     SetTimer(CheckWidgetCommand, 0)
     SetTimer(CheckHealthCommand, 0)
     SetTimer(FlushSave, 0)
     SetTimer(CheckHealthReminders, 0)
-    FlushSave()
     if (apiPid && apiPid != 0) {
         try ProcessClose(apiPid)
         apiPid := 0
@@ -862,11 +616,13 @@ Reset(*) {
 
 ExitAppLabel(*) {
     global
+    if SaveOnExit()
+        return
+    SetTimer(BackupCounter, 0)
     SetTimer(CheckWidgetCommand, 0)
     SetTimer(CheckHealthCommand, 0)
     SetTimer(FlushSave, 0)
     SetTimer(CheckHealthReminders, 0)
-    FlushSave()
     if (apiPid && apiPid != 0) {
         try ProcessClose(apiPid)
         apiPid := 0

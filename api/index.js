@@ -885,6 +885,7 @@ app.get('/api/summary', (req, res) => {
   res.json({
     currentDayId: data.currentDayId,
     totals: data.totals,
+    guiIni: data.guiIni,
     days: data.days
   });
 });
@@ -934,7 +935,9 @@ app.get('/api/days-lite', (req, res) => {
   const days = filtered
     .map((id) => {
       const d = cached.dayData[id];
-      return d ? { dayId: id, totals: d.totals } : null;
+      if (!d) return null;
+      const keySum = Object.values(d.perKey).reduce((sum, v) => sum + toInt(v), 0);
+      return { dayId: id, totals: d.totals, keyMismatch: keySum !== d.totals.keyboard };
     })
     .filter(Boolean);
   res.json({ days });

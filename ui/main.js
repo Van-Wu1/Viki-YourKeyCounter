@@ -23,7 +23,7 @@
       header: { refresh: '刷新', currentDay: '当前统计日：' },
       activity: { title: '牛马积极性', all: 'All', keys: 'Keys', mouse: 'Mouse', mostActiveMonth: '最积极的月份', mostActiveDay: '最积极的天', fewer: 'Fewer', more: 'More' },
       range: { day: '当日', week: '本周', month: '本月', custom: '自定义' },
-      panel: { keyRank: '键位排行 (Top 20)', mouseDetail: '鼠标明细', trend: '腱鞘炎趋势', trendWeek: '每周', trendMonth: '每月', trendYear: '每年' },
+      panel: { keyRank: '键位排行 (Top 20)', mouseDetail: '鼠标明细', trend: '腱鞘炎趋势', trendWeek: '本周', trendMonth: '本月', trendYear: '本年' },
       cloud: { allDevices: '所有设备' },
       prefs: {
         language: '语言', theme: '主题', themeLight: '浅色', themeDark: '深色',
@@ -47,7 +47,7 @@
       header: { refresh: 'Refresh', currentDay: 'Current day: ' },
       activity: { title: 'Activity', all: 'All', keys: 'Keys', mouse: 'Mouse', mostActiveMonth: 'Most active month', mostActiveDay: 'Most active day', fewer: 'Fewer', more: 'More' },
       range: { day: 'Today', week: 'This week', month: 'This month', custom: 'Custom' },
-      panel: { keyRank: 'Key Ranking (Top 20)', mouseDetail: 'Mouse Details', trend: 'Tenosynovitis Trend', trendWeek: 'Weekly', trendMonth: 'Monthly', trendYear: 'Yearly' },
+      panel: { keyRank: 'Key Ranking (Top 20)', mouseDetail: 'Mouse Details', trend: 'Tenosynovitis Trend', trendWeek: 'This week', trendMonth: 'This month', trendYear: 'This year' },
       cloud: { allDevices: 'All devices' },
       prefs: {
         language: 'Language', theme: 'Theme', themeLight: 'Light', themeDark: 'Dark',
@@ -115,7 +115,7 @@
     const dayData = {};
     for (const d of (daysList || [])) {
       if (!d || !d.dayId) continue;
-      dayData[d.dayId] = { totals: d.totals || {}, perKey: {} };
+      dayData[d.dayId] = { totals: d.totals || {}, perKey: {}, keyMismatch: d.keyMismatch };
     }
     return dayData;
   }
@@ -127,7 +127,9 @@
     return { from: ids[0] || null, to: ids[ids.length - 1] || null };
   }
 
+  let rankingRequest = 0;
   async function loadPerKeyTopAsync() {
+    const request = ++rankingRequest;
     const data = getData();
     const days = data.days || [];
     const dayData = data.dayData || {};
@@ -144,6 +146,7 @@
       const res = await fetch('/api/perkey/top?' + qs);
       if (!res.ok) throw new Error(res.statusText);
       const json = await res.json();
+      if (request !== rankingRequest) return;
       perKeyTop = (json && json.ok && Array.isArray(json.top)) ? json.top : [];
       renderKeyChartTop(perKeyTop);
     } catch (e) {
@@ -185,15 +188,7 @@
           days,
           dayData: buildDayDataFromDaysList(daysList)
         };
-        // GUI 配置仍从 /api/data 取会变慢，这里直接取 /api/data 会抵消优化；
-        // 但主题/语言在首屏也重要，因此这里单独再异步拉一次 /api/data 的 guiIni（不阻塞首屏）。
-        window.__KEYCOUNTER_GUI_INI__ = { Floating: {}, Preferences: {} };
-        fetch('/api/data').then((r) => r.ok ? r.json() : null).then((j) => {
-          if (j && j.guiIni) {
-            window.__KEYCOUNTER_GUI_INI__ = j.guiIni;
-            applyI18n();
-          }
-        }).catch(() => {});
+        window.__KEYCOUNTER_GUI_INI__ = summary.guiIni || { Floating: {}, Preferences: {} };
       }
       return true;
     } catch (e) {
@@ -290,28 +285,15 @@
   }
 
   function filterByRange(days, dayData, range) {
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const dayObjs = days.map((id) => {
-      const d = dayData[id] || {};
-      return { dayId: id, totals: d.totals || {}, perKey: d.perKey || {} };
+    const end = getData().currentDayId || VikiCalendar.statsDay();
+    return VikiCalendar.rangeIds(days, range, end).map(dayId => {
+      const d = dayData[dayId] || {};
+      const totals = d.totals || {};
+      const perKey = d.perKey || {};
+      const keyMismatch = d.keyMismatch ??
+        (Object.values(perKey).reduce((sum, v) => sum + Number(v), 0) !== (totals.keyboard || 0));
+      return { dayId, totals, perKey, keyMismatch };
     });
-
-    if (range === 'day') {
-      const todayId = '' + today.getFullYear() + String(today.getMonth() + 1).padStart(2, '0') + String(today.getDate()).padStart(2, '0');
-      return dayObjs.filter((d) => d.dayId === todayId);
-    }
-    if (range === 'week') {
-      const weekAgo = new Date(today);
-      weekAgo.setDate(weekAgo.getDate() - 7);
-      return dayObjs.filter((d) => dayIdToDate(d.dayId) >= weekAgo);
-    }
-    if (range === 'month') {
-      const monthAgo = new Date(today);
-      monthAgo.setMonth(monthAgo.getMonth() - 1);
-      return dayObjs.filter((d) => dayIdToDate(d.dayId) >= monthAgo);
-    }
-    return dayObjs;
   }
 
   function aggregateForRange(filteredDays) {
@@ -366,8 +348,7 @@
 
     document.getElementById('activityTotal').textContent = totalCount.toLocaleString();
 
-    const today = new Date();
-    const year = today.getFullYear();
+    const year = Number((getData().currentDayId || VikiCalendar.statsDay()).slice(0, 4));
     const WEEKS = 53;
     const jan1 = new Date(year, 0, 1);
     const firstSunday = new Date(jan1);
@@ -550,6 +531,7 @@
         document.querySelectorAll('.range-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         currentRange = btn.dataset.range;
+        perKeyTop = [];
         const data = getData();
         updateVisualizations(data.days || [], data.dayData || {}, currentRange);
         loadPerKeyTopAsync();
@@ -561,34 +543,20 @@
     const filtered = filterByRange(days, dayData, range);
     const agg = aggregateForRange(filtered);
 
-    // perKey 改为异步加载 Top20；这里先用已有缓存渲染一次（可能为空）
+    const warning = document.getElementById('keyIntegrity');
+    const count = filtered.filter(d => d.keyMismatch).length;
+    warning.hidden = !count;
+    warning.textContent = !count ? '' : getLang() === 'en'
+      ? 'Key counts differ from the keyboard total on ' + count + ' day(s). Rankings use recorded keys only.'
+      : '所选时段有 ' + count + ' 天的按键明细与键盘总数不一致，排行仅含已记录的明细。';
     renderKeyChartTop(perKeyTop);
     renderMouseChart(agg.totals);
   }
 
   function filterByTrendRange(days, dayData, trendRange) {
-    const dayObjs = days.map((id) => {
-      const d = dayData[id] || {};
-      return { dayId: id, totals: d.totals || {}, perKey: d.perKey || {} };
-    });
-    const today = new Date();
-    const endDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-
-    if (trendRange === 'week') {
-      const weekAgo = new Date(endDate);
-      weekAgo.setDate(weekAgo.getDate() - 7);
-      return dayObjs.filter((d) => dayIdToDate(d.dayId) >= weekAgo);
-    }
-    if (trendRange === 'month') {
-      const monthAgo = new Date(endDate);
-      monthAgo.setDate(monthAgo.getDate() - 30);
-      return dayObjs.filter((d) => dayIdToDate(d.dayId) >= monthAgo);
-    }
+    const filtered = filterByRange(days, dayData, trendRange);
     if (trendRange === 'year') {
       const byMonth = {};
-      const yearAgo = new Date(endDate);
-      yearAgo.setFullYear(yearAgo.getFullYear() - 1);
-      const filtered = dayObjs.filter((d) => dayIdToDate(d.dayId) >= yearAgo);
       for (const d of filtered) {
         const monthKey = d.dayId.slice(0, 6);
         if (!byMonth[monthKey]) byMonth[monthKey] = { dayId: monthKey + '01', totals: { keyboard: 0, mouseLeft: 0, mouseRight: 0, wheelUp: 0, wheelDown: 0 } };
@@ -601,7 +569,7 @@
       }
       return Object.values(byMonth).sort((a, b) => a.dayId.localeCompare(b.dayId));
     }
-    return dayObjs;
+    return filtered;
   }
 
   function bindTrendButtons() {
@@ -640,10 +608,12 @@
       entries.sort((a, b) => ((b[1] || 0) - (a[1] || 0)));
       list = entries.slice(0, 20).map(([k, v]) => ({ key: k, count: v }));
       if (!list.length) {
+        keyChartInstance.clear();
         keyChartInstance.setOption({ title: { text: t('chart.noData'), left: 'center', top: 'center' } });
         return;
       }
     }
+    keyChartInstance.clear();
     keyChartInstance.setOption({
       tooltip: { trigger: 'axis' },
       grid: { left: 48, right: 24, top: 24, bottom: 40 },
@@ -782,7 +752,7 @@
     if (btn) btn.classList.add('refreshing');
     const ok = await loadData();
     if (btn) btn.classList.remove('refreshing');
-    if (ok) render();
+    if (ok) { render(); loadPerKeyTopAsync(); }
     else alert('刷新失败，请确保 API 服务已启动。');
   }
 

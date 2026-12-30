@@ -890,3 +890,12 @@ html.electron-shell .header-refresh-btn {
   border-color: #374151;
   color: #fff;
 }
+
+#keyIntegrity {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid #d99a34;
+  background: rgba(217, 154, 52, .10);
+  font-size: 13px;
+  line-height: 1.5;
+}

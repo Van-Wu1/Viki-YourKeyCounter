@@ -4,6 +4,7 @@
 
 # ----- 运行时数据（用户本地统计，不应提交） -----
 *.ini
+/backups/
 /data/*
 !data/.gitkeep
 
